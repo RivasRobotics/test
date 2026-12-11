@@ -79,6 +79,12 @@ button{cursor:pointer}
 @keyframes blink{50%{opacity:.25}}
 .live .t{color:var(--empty);font-weight:700}.live .r{color:var(--ok);font-weight:700}
 .live small{color:var(--mute);margin-left:auto}
+.ev small .t{color:var(--empty);font-weight:700}.ev small .r{color:var(--ok);font-weight:700}
+.ev.new.take{animation:flashT 2.5s ease-out}.ev.new.drop{animation:flashD 2.5s ease-out}
+@keyframes flashT{from{background:color-mix(in srgb,var(--empty) 22%,transparent)}to{background:transparent}}
+@keyframes flashD{from{background:color-mix(in srgb,var(--ok) 22%,transparent)}to{background:transparent}}
+.more{border:0;background:none;color:var(--brand);font-weight:600;font-size:14px;height:40px;padding:0 8px}
+.empty{font-size:14px;color:var(--mute);padding:6px 8px 4px}
 .tiles-dark{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
 .leaflet-control-attribution{font-size:10px}
 </style>
@@ -157,7 +163,7 @@ const store = {
 const S = {
   info: new Map(), status: new Map(), markers: new Map(),
   mode: store.get('mode', 'bikes'), user: null, sel: null, q: '',
-  favs: new Set(store.get('favs', [])), updated: 0, events: [], error: null, loading: true
+  favs: new Set(store.get('favs', [])), updated: 0, events: [], feedAll: false, fails: 0, error: null, loading: true
 };
 
 /* ---------- mapa ---------- */
@@ -197,9 +203,9 @@ async function refresh(full){
   try {
     if (full || !S.info.size) await loadInfo();
     await loadStatus();
-    S.error = null;
+    S.error = null; S.fails = 0;
   } catch (e) {
-    S.error = e.message || 'error';
+    S.error = e.message || 'error'; S.fails++;
   } finally {
     S.loading = false; btn.classList.remove('spin');
     drawMarkers(); render();
@@ -216,11 +222,38 @@ function detectChanges(prev){
     const d = (Number(st.num_bikes_available) || 0) - (Number(o.num_bikes_available) || 0);
     if (!d) continue;
     const type = d < 0 ? 'take' : 'drop', n = Math.abs(d);
-    S.events.push({ id, type, n, t: now });
-    // Repartir las animaciones dentro del intervalo para que se vean como van pasando
-    if (!document.hidden) setTimeout(() => pulse(id, type, n), Math.random() * REFRESH_MS * 0.85);
+    const left = Number(st.num_bikes_available) || 0;
+    // Repartir los eventos dentro del intervalo: el pulso y la entrada del feed salen al mismo tiempo
+    if (document.hidden) addEvent({ id, type, n, left }, false);
+    else setTimeout(() => addEvent({ id, type, n, left }, true), Math.random() * REFRESH_MS * 0.85);
   }
-  S.events = S.events.filter(e => now - e.t < EVENT_WINDOW);
+}
+function addEvent(e, animate){
+  e.t = Date.now();
+  S.events.push(e);
+  S.events = S.events.filter(x => e.t - x.t < EVENT_WINDOW);
+  if (animate) pulse(e.id, e.type, e.n);
+  updateFeed();
+}
+function feedHTML(){
+  const now = Date.now();
+  const ev = S.events.slice().reverse();
+  if (!ev.length) return '<div class="empty">Aún no hay movimiento. Aquí verás cada bici que se tome o se devuelva.</div>';
+  const list = ev.slice(0, S.feedAll ? 30 : 5).map(e => {
+    const s = S.info.get(e.id);
+    if (!s) return '';
+    const what = e.type === 'take'
+      ? `<span class="t">Tomaron ${pl(e.n, 'bici', 'bicis')}</span>`
+      : `<span class="r">Devolvieron ${pl(e.n, 'bici', 'bicis')}</span>`;
+    const nowBikes = Number(S.status.get(e.id)?.num_bikes_available ?? e.left) || 0;
+    return `<button class="row ev ${e.type}${now - e.t < 2500 ? ' new' : ''}" data-id="${esc(e.id)}">${pinHTML(e.id)}<span><b>${esc(s.name)}</b><small>${what} · ${nowBikes === 1 ? 'queda 1 bici' : 'quedan ' + nowBikes + ' bicis'}</small></span><span class="d">${ago(e.t)}</span></button>`;
+  }).join('');
+  const more = ev.length > 5 ? `<button class="more" id="more">${S.feedAll ? 'Ver menos' : 'Ver más (' + Math.min(ev.length, 30) + ')'}</button>` : '';
+  return list + more;
+}
+function updateFeed(){
+  const f = $('#feed'); if (f) f.innerHTML = feedHTML();
+  const l = $('#live'); if (l) l.outerHTML = liveStrip();
 }
 function pulse(id, type, n){
   const s = S.info.get(id);
@@ -274,6 +307,7 @@ function dist(a, b){
 const fmtD = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1) + ' km';
 function ago(ms){
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 5) return 'ahora mismo';
   if (s < 60) return 'hace ' + s + ' s';
   if (s < 3600) return 'hace ' + Math.round(s / 60) + ' min';
   if (s < 86400) return 'hace ' + Math.round(s / 3600) + ' h';
@@ -314,7 +348,8 @@ function render(){
   ids.sort((a, b) => dist(ref, S.info.get(a)) - dist(ref, S.info.get(b)));
   const favs = ids.filter(id => S.favs.has(id));
   let body = '';
-  if (S.error) body += `<div class="warn">No se pudo actualizar; mostrando los últimos datos.</div>`;
+  if (S.error && S.fails >= 2) body += `<div class="warn">No se pudo actualizar; mostrando los últimos datos.</div>`;
+  if (!q) body += '<div class="sec">Actividad en vivo</div><div id="feed">' + feedHTML() + '</div>';
   if (favs.length && !q) body += '<div class="sec">Favoritas</div>' + favs.map(id => row(id, ref)).join('');
   if (!q) body += '<div class="sec">' + (S.user ? 'Más cercanas' : 'Más cerca del centro del mapa') + '</div>';
   const list = ids.slice(0, q ? 50 : 30);
@@ -377,7 +412,10 @@ function select(id){
   }
   render();
 }
-view.addEventListener('click', e => { const r = e.target.closest('.row'); if (r) select(r.dataset.id); });
+view.addEventListener('click', e => {
+  if (e.target.closest('#more')) { S.feedAll = !S.feedAll; updateFeed(); return; }
+  const r = e.target.closest('.row'); if (r) select(r.dataset.id);
+});
 
 function setMode(m){
   S.mode = m; store.set('mode', m);
@@ -421,7 +459,7 @@ setMode(S.mode);
 refresh(true);
 setInterval(() => { if (!document.hidden) refresh(false); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - S.updated > 30000) refresh(false); });
-setInterval(() => { const u = $('#upd'); if (u && S.updated) u.textContent = 'Actualizado ' + ago(S.updated); const l = $('#live'); if (l) l.outerHTML = liveStrip(); }, 10000);
+setInterval(() => { const u = $('#upd'); if (u && S.updated) u.textContent = 'Actualizado ' + ago(S.updated); if (!S.sel) updateFeed(); }, 10000);
 
 }
 </script>
