@@ -45,4 +45,4 @@ Luego cambia `BASE` en `index.html` por la URL de tu worker (terminada en `/`).
 
 ## Créditos
 
-Datos: Ecobici CDMX (GBFS). Mapa: © OpenStreetMap, © CARTO. App no oficial, sin relación con Ecobici ni con Lyft.
+Datos: Ecobici CDMX (GBFS). Mapa: © OpenStreetMap. App no oficial, sin relación con Ecobici ni con Lyft.
