@@ -70,14 +70,14 @@ button{cursor:pointer}
 .pulse{position:relative;display:block;width:30px;height:30px;pointer-events:none}
 .pulse::before,.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid var(--c);background:color-mix(in srgb,var(--c) 25%,transparent);animation:ring 1.6s ease-out forwards}
 .pulse::after{animation-delay:.4s;opacity:0}
-.pulse.take{--c:#14975a}.pulse.drop{--c:#d23c32}
+.pulse.take{--c:#d23c32}.pulse.drop{--c:#14975a}
 .pulse b{position:absolute;left:50%;top:-8px;font:800 15px/1 Archivo,sans-serif;color:var(--c);text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;white-space:nowrap;animation:rise 2.2s ease-out forwards}
 @keyframes ring{from{transform:scale(.5);opacity:1}to{transform:scale(3.4);opacity:0}}
 @keyframes rise{from{opacity:0;transform:translate(-50%,8px)}15%{opacity:1}to{opacity:0;transform:translate(-50%,-30px)}}
 .live{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 16px 8px;padding:8px 12px;border-radius:12px;background:var(--card);font-size:14px}
 .live .dot{width:8px;height:8px;border-radius:50%;background:var(--empty);animation:blink 1.4s ease-in-out infinite}
 @keyframes blink{50%{opacity:.25}}
-.live .t{color:var(--ok);font-weight:700}.live .r{color:var(--empty);font-weight:700}
+.live .t{color:var(--empty);font-weight:700}.live .r{color:var(--ok);font-weight:700}
 .live small{color:var(--mute);margin-left:auto}
 .tiles-dark{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
 .leaflet-control-attribution{font-size:10px}
@@ -207,7 +207,7 @@ async function refresh(full){
 }
 
 /* ---------- actividad en vivo ---------- */
-// Compara cada estación con la lectura anterior: menos bicis = alguien tomó (verde), más bicis = alguien dejó (rojo).
+// Compara cada estación con la lectura anterior: menos bicis = alguien tomó (rojo), más bicis = alguien dejó (verde).
 function detectChanges(prev){
   const now = Date.now();
   for (const [id, st] of S.status) {
@@ -319,7 +319,7 @@ function render(){
   if (!q) body += '<div class="sec">' + (S.user ? 'Más cercanas' : 'Más cerca del centro del mapa') + '</div>';
   const list = ids.slice(0, q ? 50 : 30);
   body += list.length ? list.map(id => row(id, ref)).join('') : `<div class="msg">Ninguna estación coincide con “${esc(S.q)}”.</div>`;
-  view.innerHTML = h + `<div class="body" id="list">${body}</div><div class="foot">Datos abiertos de Ecobici (GBFS). Pulso verde: tomaron una bici · rojo: dejaron una. App no oficial.</div>`;
+  view.innerHTML = h + `<div class="body" id="list">${body}</div><div class="foot">Datos abiertos de Ecobici (GBFS). Pulso rojo: tomaron una bici · verde: dejaron una. App no oficial.</div>`;
   if (keep) $('#list').scrollTop = keep;
 }
 function renderDetail(){
