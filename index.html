@@ -67,6 +67,18 @@ button{cursor:pointer}
 .far .pin.sel{width:22px;height:22px}
 .me{width:18px;height:18px;border-radius:50%;background:var(--brand);border:3px solid #fff;box-shadow:0 0 0 8px rgb(31 79 216/.2)}
 .leaflet-container{font:inherit}
+.pulse{position:relative;display:block;width:30px;height:30px;pointer-events:none}
+.pulse::before,.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid var(--c);background:color-mix(in srgb,var(--c) 25%,transparent);animation:ring 1.6s ease-out forwards}
+.pulse::after{animation-delay:.4s;opacity:0}
+.pulse.take{--c:#14975a}.pulse.drop{--c:#d23c32}
+.pulse b{position:absolute;left:50%;top:-8px;font:800 15px/1 Archivo,sans-serif;color:var(--c);text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;white-space:nowrap;animation:rise 2.2s ease-out forwards}
+@keyframes ring{from{transform:scale(.5);opacity:1}to{transform:scale(3.4);opacity:0}}
+@keyframes rise{from{opacity:0;transform:translate(-50%,8px)}15%{opacity:1}to{opacity:0;transform:translate(-50%,-30px)}}
+.live{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 16px 8px;padding:8px 12px;border-radius:12px;background:var(--card);font-size:14px}
+.live .dot{width:8px;height:8px;border-radius:50%;background:var(--empty);animation:blink 1.4s ease-in-out infinite}
+@keyframes blink{50%{opacity:.25}}
+.live .t{color:var(--ok);font-weight:700}.live .r{color:var(--empty);font-weight:700}
+.live small{color:var(--mute);margin-left:auto}
 .tiles-dark{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
 .leaflet-control-attribution{font-size:10px}
 </style>
@@ -133,7 +145,8 @@ button{cursor:pointer}
 <script>
 {
 const BASE = 'https://gbfs.mex.lyftbikes.com/gbfs/es/';
-const REFRESH_MS = 60000;
+const REFRESH_MS = 15000;      // consulta el feed cada 15 s
+const EVENT_WINDOW = 10 * 60000; // actividad de los últimos 10 min
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store = {
@@ -144,7 +157,7 @@ const store = {
 const S = {
   info: new Map(), status: new Map(), markers: new Map(),
   mode: store.get('mode', 'bikes'), user: null, sel: null, q: '',
-  favs: new Set(store.get('favs', [])), updated: 0, error: null, loading: true
+  favs: new Set(store.get('favs', [])), updated: 0, events: [], error: null, loading: true
 };
 
 /* ---------- mapa ---------- */
@@ -173,8 +186,10 @@ async function loadInfo(){
 }
 async function loadStatus(){
   const j = await getJSON('station_status');
+  const prev = new Map(S.status);
   S.status.clear();
   for (const s of j.data.stations) S.status.set(String(s.station_id), s);
+  if (prev.size) detectChanges(prev);
   S.updated = (j.last_updated || Date.now() / 1000) * 1000;
 }
 async function refresh(full){
@@ -189,6 +204,42 @@ async function refresh(full){
     S.loading = false; btn.classList.remove('spin');
     drawMarkers(); render();
   }
+}
+
+/* ---------- actividad en vivo ---------- */
+// Compara cada estación con la lectura anterior: menos bicis = alguien tomó (verde), más bicis = alguien dejó (rojo).
+function detectChanges(prev){
+  const now = Date.now();
+  for (const [id, st] of S.status) {
+    const o = prev.get(id);
+    if (!o || !S.info.has(id)) continue;
+    const d = (Number(st.num_bikes_available) || 0) - (Number(o.num_bikes_available) || 0);
+    if (!d) continue;
+    const type = d < 0 ? 'take' : 'drop', n = Math.abs(d);
+    S.events.push({ id, type, n, t: now });
+    // Repartir las animaciones dentro del intervalo para que se vean como van pasando
+    if (!document.hidden) setTimeout(() => pulse(id, type, n), Math.random() * REFRESH_MS * 0.85);
+  }
+  S.events = S.events.filter(e => now - e.t < EVENT_WINDOW);
+}
+function pulse(id, type, n){
+  const s = S.info.get(id);
+  if (!s) return;
+  const label = (type === 'take' ? '−' : '+') + n;
+  const m = L.marker([s.lat, s.lon], {
+    icon: L.divIcon({ className: '', html: `<span class="pulse ${type}"><b>${label}</b></span>`, iconSize: [30, 30], iconAnchor: [15, 15] }),
+    interactive: false, keyboard: false, zIndexOffset: 3000
+  }).addTo(map);
+  setTimeout(() => m.remove(), 2400);
+}
+function liveStrip(){
+  const now = Date.now(), ev = S.events.filter(e => now - e.t < EVENT_WINDOW);
+  const t = ev.filter(e => e.type === 'take').reduce((a, e) => a + e.n, 0);
+  const r = ev.filter(e => e.type === 'drop').reduce((a, e) => a + e.n, 0);
+  const body = S.status.size && S.updated && (t || r)
+    ? `<span class="t">${pl(t, 'tomada', 'tomadas')}</span> · <span class="r">${pl(r, 'devuelta', 'devueltas')}</span>`
+    : '<span>Esperando movimiento…</span>';
+  return `<div class="live" id="live"><span class="dot" aria-hidden="true"></span><b>En vivo</b>${body}<small>10 min</small></div>`;
 }
 
 /* ---------- disponibilidad ---------- */
@@ -235,7 +286,7 @@ const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ
 const view = $('#view');
 function header(title){
   return `<div class="head"><h2>${esc(title)}</h2><span class="upd" id="upd">${S.updated ? 'Actualizado ' + ago(S.updated) : ''}</span></div>
-  <div class="legend"><span><i style="background:var(--ok)"></i>4 o más</span><span><i style="background:var(--low)"></i>1 a 3</span><span><i style="background:var(--empty)"></i>Ninguna</span><span><i style="background:var(--off)"></i>Fuera de servicio</span></div>`;
+  <div class="legend"><span><i style="background:var(--ok)"></i>4 o más</span><span><i style="background:var(--low)"></i>1 a 3</span><span><i style="background:var(--empty)"></i>Ninguna</span><span><i style="background:var(--off)"></i>Fuera de servicio</span></div>` + liveStrip();
 }
 function row(id, ref){
   const s = S.info.get(id), st = S.status.get(id) || {};
@@ -247,6 +298,7 @@ function row(id, ref){
 }
 function render(){
   if (S.sel) return renderDetail();
+  const keep = $('#list')?.scrollTop || 0;
   let h = header(S.user ? 'Cerca de ti' : 'Estaciones en el mapa');
   if (S.loading) { view.innerHTML = h + '<div class="body">' + '<div class="skel"></div>'.repeat(4) + '</div>'; return; }
   if (S.error && !S.info.size) {
@@ -267,7 +319,8 @@ function render(){
   if (!q) body += '<div class="sec">' + (S.user ? 'Más cercanas' : 'Más cerca del centro del mapa') + '</div>';
   const list = ids.slice(0, q ? 50 : 30);
   body += list.length ? list.map(id => row(id, ref)).join('') : `<div class="msg">Ninguna estación coincide con “${esc(S.q)}”.</div>`;
-  view.innerHTML = h + `<div class="body" id="list">${body}</div><div class="foot">Datos abiertos de Ecobici (GBFS). App no oficial.</div>`;
+  view.innerHTML = h + `<div class="body" id="list">${body}</div><div class="foot">Datos abiertos de Ecobici (GBFS). Pulso verde: tomaron una bici · rojo: dejaron una. App no oficial.</div>`;
+  if (keep) $('#list').scrollTop = keep;
 }
 function renderDetail(){
   const id = S.sel, s = S.info.get(id), st = S.status.get(id) || {};
@@ -368,7 +421,7 @@ setMode(S.mode);
 refresh(true);
 setInterval(() => { if (!document.hidden) refresh(false); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - S.updated > 30000) refresh(false); });
-setInterval(() => { const u = $('#upd'); if (u && S.updated) u.textContent = 'Actualizado ' + ago(S.updated); }, 10000);
+setInterval(() => { const u = $('#upd'); if (u && S.updated) u.textContent = 'Actualizado ' + ago(S.updated); const l = $('#live'); if (l) l.outerHTML = liveStrip(); }, 10000);
 
 }
 </script>
