@@ -38,9 +38,6 @@ button{cursor:pointer}
 .logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:17px;white-space:nowrap}
 .logo svg{width:28px;height:28px;flex:none}
 .bar input{flex:1;border:0;background:var(--card);border-radius:10px;height:44px;padding:0 12px;font-size:16px}
-.seg{display:inline-flex;background:var(--bg);border-radius:12px;padding:4px;box-shadow:0 4px 18px rgb(0 0 0/.16);justify-self:start}
-.seg button{border:0;background:none;height:38px;padding:0 14px;border-radius:9px;font-weight:600;color:var(--mute)}
-.seg button[aria-pressed=true]{background:var(--brand);color:#fff}
 @media(max-width:420px){.logo span{display:none}}
 </style>
 <div id="map" aria-label="Mapa de estaciones"></div>
@@ -48,10 +45,6 @@ button{cursor:pointer}
   <div class="bar">
     <div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1f4fd8"/><g fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="19" cy="40" r="9"/><circle cx="45" cy="40" r="9"/><path d="M19 40l8-15h13l5 15M27 25l-3-5h-5M33 40l7-15"/></g></svg><span>Bicis CDMX</span></div>
     <input id="q" type="search" placeholder="Buscar estación o calle" autocomplete="off" aria-label="Buscar estación">
-  </div>
-  <div class="seg" role="group" aria-label="Qué buscas">
-    <button id="mBikes" aria-pressed="true">Tomar bici</button>
-    <button id="mDocks" aria-pressed="false">Dejar bici</button>
   </div>
 </div>
 
@@ -84,7 +77,7 @@ button{cursor:pointer}
 @keyframes flashT{from{background:color-mix(in srgb,var(--empty) 22%,transparent)}to{background:transparent}}
 @keyframes flashD{from{background:color-mix(in srgb,var(--ok) 22%,transparent)}to{background:transparent}}
 .more{border:0;background:none;color:var(--brand);font-weight:600;font-size:14px;height:40px;padding:0 8px}
-.empty{font-size:14px;color:var(--mute);padding:6px 8px 4px}
+.noev{font-size:14px;color:var(--mute);padding:6px 8px 4px}
 .tiles-dark{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
 .leaflet-control-attribution{font-size:10px}
 </style>
@@ -116,7 +109,7 @@ button{cursor:pointer}
 .btn.alt{background:var(--card);color:var(--ink)}
 .skel{height:56px;margin:4px 8px;border-radius:12px;background:var(--card);animation:pu 1.2s ease-in-out infinite alternate}@keyframes pu{to{opacity:.45}}
 @media(min-width:900px){
-  .sheet{top:0;right:auto;width:390px;height:auto;border-radius:0;padding-top:calc(118px + env(safe-area-inset-top))}
+  .sheet{top:0;right:auto;width:390px;height:auto;border-radius:0;padding-top:calc(72px + env(safe-area-inset-top))}
   .sheet[data-state]{--sheetH:auto}
   .grab{display:none}
   .top{left:0;right:auto;width:390px}
@@ -162,7 +155,7 @@ const store = {
 
 const S = {
   info: new Map(), status: new Map(), markers: new Map(),
-  mode: store.get('mode', 'bikes'), user: null, sel: null, q: '',
+  mode: 'bikes', user: null, sel: null, q: '',
   favs: new Set(store.get('favs', [])), updated: 0, events: [], feedAll: false, fails: 0, error: null, loading: true
 };
 
@@ -238,7 +231,7 @@ function addEvent(e, animate){
 function feedHTML(){
   const now = Date.now();
   const ev = S.events.slice().reverse();
-  if (!ev.length) return '<div class="empty">Aún no hay movimiento. Aquí verás cada bici que se tome o se devuelva.</div>';
+  if (!ev.length) return '<div class="noev">Aún no hay movimiento. Aquí verás cada bici que se tome o se devuelva.</div>';
   const list = ev.slice(0, S.feedAll ? 30 : 5).map(e => {
     const s = S.info.get(e.id);
     if (!s) return '';
@@ -417,14 +410,6 @@ view.addEventListener('click', e => {
   const r = e.target.closest('.row'); if (r) select(r.dataset.id);
 });
 
-function setMode(m){
-  S.mode = m; store.set('mode', m);
-  $('#mBikes').setAttribute('aria-pressed', m === 'bikes');
-  $('#mDocks').setAttribute('aria-pressed', m === 'docks');
-  drawMarkers(); render();
-}
-$('#mBikes').onclick = () => setMode('bikes');
-$('#mDocks').onclick = () => setMode('docks');
 
 let qt;
 $('#q').addEventListener('input', e => {
@@ -455,7 +440,7 @@ function toast(t){
 }
 
 /* ---------- ciclo de actualización ---------- */
-setMode(S.mode);
+render();
 refresh(true);
 setInterval(() => { if (!document.hidden) refresh(false); }, REFRESH_MS);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - S.updated > 30000) refresh(false); });
