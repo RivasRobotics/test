@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bicis CDMX</title>
+<meta name="description" content="Mapa en vivo de las estaciones de Ecobici en la Ciudad de México: bicis y anclajes disponibles, estaciones cercanas y favoritas.">
+<meta name="theme-color" content="#1f4fd8">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231f4fd8'/><g fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'><circle cx='19' cy='40' r='9'/><circle cx='45' cy='40' r='9'/><path d='M19 40l8-15h13l5 15M27 25l-3-5h-5M33 40l7-15'/></g></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: señalética de transporte, clara y rápida de leer en la calle
+   IDEA: la placa de una estación de bicis — número grande, color de estado
+   PICTURE: el mapa a pantalla completa, con pines que muestran el número disponible
+   COLOUR/TYPE: cobalto de marca, verde/ámbar/rojo solo para disponibilidad; Archivo
+   LAYOUT: mapa completo + hoja inferior en móvil, panel lateral desde 900px */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#11141b);--ink:light-dark(#121722,#eef1f7);--mute:light-dark(#5d6576,#9aa3b5);--line:light-dark(#e3e6ec,#262b36);--card:light-dark(#f4f6fa,#1a1f29);--brand:#1f4fd8;--ok:#14975a;--low:#e5a100;--empty:#d23c32;--off:#8a909c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--brand);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#map{position:fixed;inset:0;z-index:0;background:var(--card)}
+.top{position:fixed;z-index:700;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top) + 10px) 12px 0;display:grid;gap:8px;pointer-events:none}
+.top>*{pointer-events:auto}
+.bar{display:flex;align-items:center;gap:8px;background:var(--bg);border-radius:14px;box-shadow:0 4px 18px rgb(0 0 0/.16);padding:6px 6px 6px 12px}
+.logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:17px;white-space:nowrap}
+.logo svg{width:28px;height:28px;flex:none}
+.bar input{flex:1;border:0;background:var(--card);border-radius:10px;height:44px;padding:0 12px;font-size:16px}
+.seg{display:inline-flex;background:var(--bg);border-radius:12px;padding:4px;box-shadow:0 4px 18px rgb(0 0 0/.16);justify-self:start}
+.seg button{border:0;background:none;height:38px;padding:0 14px;border-radius:9px;font-weight:600;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--brand);color:#fff}
+@media(max-width:420px){.logo span{display:none}}
+</style>
+<div id="map" aria-label="Mapa de estaciones"></div>
+<div class="top">
+  <div class="bar">
+    <div class="logo"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#1f4fd8"/><g fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="19" cy="40" r="9"/><circle cx="45" cy="40" r="9"/><path d="M19 40l8-15h13l5 15M27 25l-3-5h-5M33 40l7-15"/></g></svg><span>Bicis CDMX</span></div>
+    <input id="q" type="search" placeholder="Buscar estación o calle" autocomplete="off" aria-label="Buscar estación">
+  </div>
+  <div class="seg" role="group" aria-label="Qué buscas">
+    <button id="mBikes" aria-pressed="true">Tomar bici</button>
+    <button id="mDocks" aria-pressed="false">Dejar bici</button>
+  </div>
+</div>
+
+<style>
+.fabs{position:fixed;z-index:500;right:12px;bottom:calc(var(--sheetH,34dvh) + 12px);display:grid;gap:10px;transition:bottom .25s}
+.fab{width:48px;height:48px;border-radius:50%;border:0;background:var(--bg);box-shadow:0 4px 16px rgb(0 0 0/.2);display:grid;place-items:center}
+.fab svg{width:22px;height:22px}
+.fab.spin svg{animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.pin{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;color:#fff;font:800 13px/1 Archivo,sans-serif;border:2.5px solid #fff;box-shadow:0 2px 6px rgb(0 0 0/.35);transition:transform .15s}
+.pin.ok{background:var(--ok)}.pin.low{background:var(--low);color:#241a00}.pin.empty{background:var(--empty)}.pin.off{background:var(--off)}
+.pin.sel{transform:scale(1.35);border-color:var(--brand);z-index:9}
+.far .pin{width:14px;height:14px;font-size:0;border-width:2px}
+.far .pin.sel{width:22px;height:22px}
+.me{width:18px;height:18px;border-radius:50%;background:var(--brand);border:3px solid #fff;box-shadow:0 0 0 8px rgb(31 79 216/.2)}
+.leaflet-container{font:inherit}
+.leaflet-control-attribution{font-size:10px}
+</style>
+<div class="fabs">
+  <button class="fab" id="locate" aria-label="Mi ubicación"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3"/></svg></button>
+  <button class="fab" id="refresh" aria-label="Actualizar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+</div>
+
+<style>
+.sheet{position:fixed;z-index:600;left:0;right:0;bottom:0;height:var(--sheetH,34dvh);background:var(--bg);border-radius:20px 20px 0 0;box-shadow:0 -6px 24px rgb(0 0 0/.16);display:flex;flex-direction:column;transition:height .25s;padding-bottom:env(safe-area-inset-bottom)}
+.sheet[data-state=open]{--sheetH:82dvh}
+.grab{border:0;background:none;padding:10px 0 4px;display:grid;place-items:center}
+.grab::before{content:"";width:42px;height:5px;border-radius:3px;background:var(--line)}
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 16px 8px}
+.head h2{margin:0;font-size:20px;font-weight:800}
+.upd{font-size:13px;color:var(--mute);white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;padding:0 16px 8px;font-size:13px;color:var(--mute)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.body{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 8px 16px}
+.row{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;text-align:left;padding:10px 8px;border-radius:12px;min-height:56px}
+.row:hover{background:var(--card)}
+.row .pin{flex:none;width:40px;height:40px;font-size:16px;border:0;box-shadow:none}
+.row b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row small{color:var(--mute);font-size:13px}
+.row .d{margin-left:auto;font-size:13px;color:var(--mute);white-space:nowrap}
+.sec{font-size:13px;font-weight:600;color:var(--mute);padding:10px 8px 2px}
+.msg{padding:18px 12px;color:var(--mute)}
+.msg button,.btn{border:0;border-radius:12px;height:44px;padding:0 16px;font-weight:600;background:var(--brand);color:#fff;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn.alt{background:var(--card);color:var(--ink)}
+.skel{height:56px;margin:4px 8px;border-radius:12px;background:var(--card);animation:pu 1.2s ease-in-out infinite alternate}@keyframes pu{to{opacity:.45}}
+@media(min-width:900px){
+  .sheet{top:0;right:auto;width:390px;height:auto;border-radius:0;padding-top:calc(118px + env(safe-area-inset-top))}
+  .sheet[data-state]{--sheetH:auto}
+  .grab{display:none}
+  .top{left:0;right:auto;width:390px}
+  .fabs{bottom:24px}
+  :root{--sheetH:0px}
+}
+</style>
+<section class="sheet" id="sheet" data-state="peek" aria-label="Estaciones">
+  <button class="grab" id="grab" aria-label="Expandir lista"></button>
+  <div id="view"></div>
+</section>
+
+<style>
+.det{padding:4px 12px 12px}
+.det .back{border:0;background:none;color:var(--brand);font-weight:600;height:44px;padding:0 4px}
+.det h3{margin:2px 0 2px;font-size:22px;line-height:1.15;font-weight:800;text-wrap:balance}
+.det .sub{color:var(--mute);font-size:14px}
+.nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0 12px}
+.num{background:var(--card);border-radius:14px;padding:12px}
+.num strong{display:block;font-size:clamp(28px,8vw,36px);font-weight:800;line-height:1}
+.num span{font-size:13px;color:var(--mute)}
+.cap{height:12px;border-radius:6px;background:var(--line);overflow:hidden;display:flex}
+.cap i{display:block;height:100%}
+.capl{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin:6px 0 16px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.warn{background:light-dark(#fff4d6,#3a2f10);border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+.foot{font-size:12px;color:var(--mute);padding:8px 16px}
+.foot a{color:inherit}
+</style>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const BASE = 'https://gbfs.mex.lyftbikes.com/gbfs/es/';
+const REFRESH_MS = 60000;
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d){ try { const v = localStorage.getItem('bicis.' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v){ try { localStorage.setItem('bicis.' + k, JSON.stringify(v)); } catch {} }
+};
+
+const S = {
+  info: new Map(), status: new Map(), markers: new Map(),
+  mode: store.get('mode', 'bikes'), user: null, sel: null, q: '',
+  favs: new Set(store.get('favs', [])), updated: 0, error: null, loading: true
+};
+
+/* ---------- mapa ---------- */
+const mapEl = $('#map');
+const map = L.map(mapEl, { zoomControl: false, preferCanvas: false }).setView([19.4194, -99.1650], 14);
+const dark = matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.dataset.theme !== 'light';
+L.tileLayer(dark
+  ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+  : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+  maxZoom: 19, subdomains: 'abcd',
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+}).addTo(map);
+const setFar = () => mapEl.classList.toggle('far', map.getZoom() < 15);
+map.on('zoomend', setFar); setFar();
+map.on('moveend', () => { if (!S.sel) render(); });
+let meMarker = null;
+
+/* ---------- datos ---------- */
+async function getJSON(name){
+  const r = await fetch(BASE + name + '.json', { cache: 'no-store' });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}
+async function loadInfo(){
+  const j = await getJSON('station_information');
+  S.info.clear();
+  for (const s of j.data.stations) S.info.set(String(s.station_id), s);
+}
+async function loadStatus(){
+  const j = await getJSON('station_status');
+  S.status.clear();
+  for (const s of j.data.stations) S.status.set(String(s.station_id), s);
+  S.updated = (j.last_updated || Date.now() / 1000) * 1000;
+}
+async function refresh(full){
+  const btn = $('#refresh'); btn.classList.add('spin');
+  try {
+    if (full || !S.info.size) await loadInfo();
+    await loadStatus();
+    S.error = null;
+  } catch (e) {
+    S.error = e.message || 'error';
+  } finally {
+    S.loading = false; btn.classList.remove('spin');
+    drawMarkers(); render();
+  }
+}
+
+/* ---------- disponibilidad ---------- */
+function avail(id){
+  const st = S.status.get(id);
+  const bikes = S.mode === 'bikes';
+  if (!st || !st.is_installed || (bikes ? !st.is_renting : !st.is_returning)) return { n: null, cls: 'off' };
+  const n = Number(bikes ? st.num_bikes_available : st.num_docks_available) || 0;
+  return { n, cls: n === 0 ? 'empty' : n <= 3 ? 'low' : 'ok' };
+}
+const pinHTML = (id, extra = '') => { const a = avail(id); return `<span class="pin ${a.cls}${extra}">${a.n == null ? '–' : a.n}</span>`; };
+function drawMarkers(){
+  for (const [id, s] of S.info) {
+    const icon = L.divIcon({ className: '', html: pinHTML(id, id === S.sel ? ' sel' : ''), iconSize: [30, 30], iconAnchor: [15, 15] });
+    let m = S.markers.get(id);
+    if (!m) {
+      m = L.marker([s.lat, s.lon], { icon, title: s.name, keyboard: false }).addTo(map);
+      m.on('click', () => select(id));
+      S.markers.set(id, m);
+    } else m.setIcon(icon);
+    m.setZIndexOffset(id === S.sel ? 1000 : 0);
+  }
+}
+
+/* ---------- utilidades ---------- */
+function dist(a, b){
+  const R = 6371000, r = x => x * Math.PI / 180;
+  const dLat = r(b.lat - a.lat), dLon = r(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const fmtD = m => m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1) + ' km';
+function ago(ms){
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return 'hace ' + s + ' s';
+  if (s < 3600) return 'hace ' + Math.round(s / 60) + ' min';
+  if (s < 86400) return 'hace ' + Math.round(s / 3600) + ' h';
+  const d = Math.round(s / 86400); return 'hace ' + d + (d === 1 ? ' día' : ' días');
+}
+const pl = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+/* ---------- vistas ---------- */
+const view = $('#view');
+function header(title){
+  return `<div class="head"><h2>${esc(title)}</h2><span class="upd" id="upd">${S.updated ? 'Actualizado ' + ago(S.updated) : ''}</span></div>
+  <div class="legend"><span><i style="background:var(--ok)"></i>4 o más</span><span><i style="background:var(--low)"></i>1 a 3</span><span><i style="background:var(--empty)"></i>Ninguna</span><span><i style="background:var(--off)"></i>Fuera de servicio</span></div>`;
+}
+function row(id, ref){
+  const s = S.info.get(id), st = S.status.get(id) || {};
+  const e = Number(st.num_ebikes_available) || 0;
+  const what = S.mode === 'bikes'
+    ? `${pl(Number(st.num_bikes_available) || 0, 'bici', 'bicis')}${e ? ' · ' + pl(e, 'eléctrica', 'eléctricas') : ''}`
+    : pl(Number(st.num_docks_available) || 0, 'anclaje libre', 'anclajes libres');
+  return `<button class="row" data-id="${esc(id)}">${pinHTML(id)}<span><b>${S.favs.has(id) ? '★ ' : ''}${esc(s.name)}</b><small>${what}</small></span><span class="d">${ref ? fmtD(dist(ref, s)) : ''}</span></button>`;
+}
+function render(){
+  if (S.sel) return renderDetail();
+  let h = header(S.user ? 'Cerca de ti' : 'Estaciones en el mapa');
+  if (S.loading) { view.innerHTML = h + '<div class="body">' + '<div class="skel"></div>'.repeat(4) + '</div>'; return; }
+  if (S.error && !S.info.size) {
+    view.innerHTML = h + `<div class="body"><div class="msg"><p>No se pudieron cargar los datos de Ecobici (${esc(S.error)}). Revisa tu conexión e inténtalo de nuevo.</p><button id="retry">Reintentar</button></div></div>`;
+    $('#retry').onclick = () => { S.loading = true; render(); refresh(true); };
+    return;
+  }
+  const c = map.getCenter();
+  const ref = S.user || { lat: c.lat, lon: c.lng };
+  const q = norm(S.q);
+  let ids = [...S.info.keys()];
+  if (q) ids = ids.filter(id => norm(S.info.get(id).name).includes(q) || norm(S.info.get(id).short_name) === q);
+  ids.sort((a, b) => dist(ref, S.info.get(a)) - dist(ref, S.info.get(b)));
+  const favs = ids.filter(id => S.favs.has(id));
+  let body = '';
+  if (S.error) body += `<div class="warn">No se pudo actualizar; mostrando los últimos datos.</div>`;
+  if (favs.length && !q) body += '<div class="sec">Favoritas</div>' + favs.map(id => row(id, ref)).join('');
+  if (!q) body += '<div class="sec">' + (S.user ? 'Más cercanas' : 'Más cerca del centro del mapa') + '</div>';
+  const list = ids.slice(0, q ? 50 : 30);
+  body += list.length ? list.map(id => row(id, ref)).join('') : `<div class="msg">Ninguna estación coincide con “${esc(S.q)}”.</div>`;
+  view.innerHTML = h + `<div class="body" id="list">${body}</div><div class="foot">Datos abiertos de Ecobici (GBFS). App no oficial.</div>`;
+}
+function renderDetail(){
+  const id = S.sel, s = S.info.get(id), st = S.status.get(id) || {};
+  if (!s) { S.sel = null; return render(); }
+  const bikes = Number(st.num_bikes_available) || 0, ebikes = Number(st.num_ebikes_available) || 0;
+  const docks = Number(st.num_docks_available) || 0, broken = (Number(st.num_bikes_disabled) || 0) + (Number(st.num_docks_disabled) || 0);
+  const cap = Number(s.capacity) || bikes + docks + broken || 1;
+  const pct = n => (100 * n / cap).toFixed(1) + '%';
+  const off = !st.is_installed || !st.is_renting || !st.is_returning;
+  const fav = S.favs.has(id);
+  const dir = `https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${s.lat},${s.lon}`;
+  view.innerHTML = `<div class="body"><div class="det">
+    <button class="back" id="back">‹ Volver</button>
+    <h3>${esc(s.name)}</h3>
+    <div class="sub">${s.short_name ? 'Estación ' + esc(s.short_name) : ''}${S.user ? ' · a ' + fmtD(dist(S.user, s)) : ''}</div>
+    ${off ? `<div class="warn" style="margin-top:12px">${!st.is_installed ? 'Estación no instalada.' : !st.is_renting ? 'No está prestando bicis ahora.' : 'No está recibiendo bicis ahora.'}</div>` : ''}
+    <div class="nums">
+      <div class="num"><strong>${bikes - ebikes}</strong><span>mecánicas</span></div>
+      <div class="num"><strong>${ebikes}</strong><span>eléctricas</span></div>
+      <div class="num"><strong>${docks}</strong><span>anclajes libres</span></div>
+    </div>
+    <div class="cap" aria-hidden="true"><i style="width:${pct(bikes - ebikes)};background:var(--ok)"></i><i style="width:${pct(ebikes)};background:var(--brand)"></i><i style="width:${pct(broken)};background:var(--off)"></i></div>
+    <div class="capl"><span>Capacidad: ${cap}${broken ? ' · ' + broken + ' fuera de servicio' : ''}</span><span>${st.last_reported ? 'Reportó ' + ago(st.last_reported * 1000) : ''}</span></div>
+    <div class="acts">
+      <a class="btn" href="${dir}" target="_blank" rel="noopener">Cómo llegar</a>
+      <button class="btn alt" id="fav" aria-pressed="${fav}">${fav ? '★ En favoritas' : '☆ Guardar'}</button>
+    </div>
+  </div></div>`;
+  $('#back').onclick = () => select(null);
+  $('#fav').onclick = () => {
+    fav ? S.favs.delete(id) : S.favs.add(id);
+    store.set('favs', [...S.favs]); renderDetail();
+  };
+}
+
+/* ---------- interacción ---------- */
+const sheet = $('#sheet');
+const setSheet = st => { sheet.dataset.state = st; $('#grab').setAttribute('aria-label', st === 'open' ? 'Contraer lista' : 'Expandir lista'); };
+$('#grab').onclick = () => setSheet(sheet.dataset.state === 'open' ? 'peek' : 'open');
+let y0 = null;
+$('#grab').addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
+$('#grab').addEventListener('touchend', e => { if (y0 == null) return; const dy = e.changedTouches[0].clientY - y0; if (Math.abs(dy) > 30) setSheet(dy < 0 ? 'open' : 'peek'); y0 = null; });
+
+function select(id){
+  const prev = S.sel; S.sel = id;
+  for (const k of [prev, id]) if (k && S.markers.has(k)) {
+    S.markers.get(k).setIcon(L.divIcon({ className: '', html: pinHTML(k, k === S.sel ? ' sel' : ''), iconSize: [30, 30], iconAnchor: [15, 15] }));
+    S.markers.get(k).setZIndexOffset(k === S.sel ? 1000 : 0);
+  }
+  if (id) {
+    const s = S.info.get(id);
+    map.flyTo([s.lat, s.lon], Math.max(map.getZoom(), 16), { duration: .5 });
+    setSheet('peek');
+  }
+  render();
+}
+view.addEventListener('click', e => { const r = e.target.closest('.row'); if (r) select(r.dataset.id); });
+
+function setMode(m){
+  S.mode = m; store.set('mode', m);
+  $('#mBikes').setAttribute('aria-pressed', m === 'bikes');
+  $('#mDocks').setAttribute('aria-pressed', m === 'docks');
+  drawMarkers(); render();
+}
+$('#mBikes').onclick = () => setMode('bikes');
+$('#mDocks').onclick = () => setMode('docks');
+
+let qt;
+$('#q').addEventListener('input', e => {
+  clearTimeout(qt);
+  qt = setTimeout(() => { S.q = e.target.value.trim(); S.sel = null; if (S.q) setSheet('open'); render(); }, 150);
+});
+
+$('#refresh').onclick = () => refresh(false);
+$('#locate').onclick = () => {
+  if (!navigator.geolocation) return toast('Tu navegador no permite ubicar.');
+  $('#locate').classList.add('spin');
+  navigator.geolocation.getCurrentPosition(p => {
+    $('#locate').classList.remove('spin');
+    S.user = { lat: p.coords.latitude, lon: p.coords.longitude };
+    const ll = [S.user.lat, S.user.lon];
+    if (meMarker) meMarker.setLatLng(ll);
+    else meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), interactive: false, zIndexOffset: 2000 }).addTo(map);
+    S.sel = null; map.flyTo(ll, 16, { duration: .6 }); render();
+  }, () => { $('#locate').classList.remove('spin'); toast('No se pudo obtener tu ubicación. Revisa los permisos.'); },
+  { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+};
+
+function toast(t){
+  const d = document.createElement('div');
+  d.textContent = t;
+  d.style.cssText = 'position:fixed;z-index:900;left:50%;top:calc(env(safe-area-inset-top) + 120px);transform:translateX(-50%);background:#121722;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;max-width:90vw';
+  document.body.appendChild(d); setTimeout(() => d.remove(), 3500);
+}
+
+/* ---------- ciclo de actualización ---------- */
+setMode(S.mode);
+refresh(true);
+setInterval(() => { if (!document.hidden) refresh(false); }, REFRESH_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - S.updated > 30000) refresh(false); });
+setInterval(() => { const u = $('#upd'); if (u && S.updated) u.textContent = 'Actualizado ' + ago(S.updated); }, 10000);
+
+}
+</script>
+</body>
+</html>
